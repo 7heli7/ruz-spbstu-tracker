@@ -1,0 +1,26 @@
+add_library(server_lib STATIC
+    server_keep.cpp
+)
+
+target_link_libraries(server_lib PUBLIC
+    project_options
+    common_lib
+    httplib::httplib
+    nlohmann_json::nlohmann_json
+)
+
+target_compile_features(server_lib PUBLIC
+    cxx_std_20
+)
+
+target_include_directories(server_lib PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}
+)
+
+add_executable(server
+    main.cpp
+)
+
+target_link_libraries(server PRIVATE
+    server_lib
+)
