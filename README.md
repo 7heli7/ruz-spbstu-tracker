@@ -43,12 +43,12 @@
 
 <p><strong>Диаграмма системного контекста (C4)</strong></p>
 <p align="center">
-  <img src="assets/c4-1-context.png" alt="Диаграмма системного контекста (C4)" width="800" />
+  <img src="docs/c4-1-context.png" alt="Диаграмма системного контекста (C4)" width="800" />
 </p>
 
 <p><strong>Диаграмма контейнеров (C4)</strong></p>
 <p align="center">
-  <img src="assets/c4-2-container.png" alt="Диаграмма контейнеров (C4)" width="800" />
+  <img src="docs/c4-2-container.png" alt="Диаграмма контейнеров (C4)" width="800" />
 </p>
 
 <p><strong>Характер нагрузки на сервис:</strong></p>
