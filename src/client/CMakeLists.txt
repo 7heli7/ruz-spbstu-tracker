@@ -1,5 +1,10 @@
 add_library(client_lib STATIC
-    client_keep.cpp
+    config/client_config.cpp
+    storage/file_token_storage.cpp
+    network/http_api_client.cpp
+    network/async_api_client.cpp
+    app/client_controller.cpp
+    ui/tui_view.cpp
 )
 
 target_link_libraries(client_lib PUBLIC
