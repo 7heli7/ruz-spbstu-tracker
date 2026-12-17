@@ -3,8 +3,8 @@
 #include <cstdint>
 #include <memory>
 #include <string>
-#include <vector>
 #include <utility>
+#include <vector>
 
 #include <client/app/client_controller.hpp>
 #include <ftxui/component/component.hpp>
@@ -20,20 +20,25 @@ namespace client {
     void run();
 
   private:
-    ftxui::Component create_header_component();
-    ftxui::Component create_schedule_tab();
-    ftxui::Component create_catalog_tab();
+    ftxui::Component create_favorites_tab();
+    ftxui::Component create_groups_tab();
+    ftxui::Component create_teachers_tab();
+    ftxui::Component create_schedule_view();
 
+    ftxui::Element render_header();
+    ftxui::Element render_footer();
     ftxui::Element render_lesson(const common::LessonItem& lesson, bool is_important);
     ftxui::Element render_day(const common::DaySchedule& day);
 
-    void sync_menus(); 
+    void sync_menus();
+    void open_selected_schedule();
 
     std::shared_ptr<ClientController> controller_;
     ftxui::ScreenInteractive screen_;
 
+    // 0 = [1] Избранное, 1 = [2] Группы, 2 = [3] Преподаватели, 3 = Расписание
     int active_tab_ = 0;
-    int catalog_type_ = 0; // 0 = Группы, 1 = Преподаватели
+    int last_list_tab_ = 0;
 
     int selected_fav_ = 0;
     std::vector<std::string> fav_labels_;
