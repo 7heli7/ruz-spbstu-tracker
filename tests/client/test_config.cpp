@@ -9,7 +9,6 @@
 
 namespace {
 
-  // Parses the arguments as if the program was started as `client <args...>`.
   client::ClientConfig parse(std::initializer_list<const char*> args) {
     std::vector<const char*> argv{ "client" };
     argv.insert(argv.end(), args.begin(), args.end());
@@ -48,12 +47,17 @@ TEST(ClientConfig, KeepsDefaultsForOptionsThatAreNotGiven) {
   EXPECT_EQ(config.username, "student");
 }
 
+TEST(ClientConfig, LastValueOfRepeatedOptionWins) {
+  auto config = parse({ "--port", "1000", "--port", "2000", "-u", "first", "-u", "second" });
+  EXPECT_EQ(config.port, 2000);
+  EXPECT_EQ(config.username, "second");
+}
+
 TEST(ClientConfig, HelpFlagSetsShowHelp) {
   EXPECT_TRUE(parse({ "--help" }).show_help);
 }
 
 TEST(ClientConfig, HelpFlagStopsParsingEarly) {
-  // Arguments after --help are not parsed, so errors in them do not matter.
   EXPECT_TRUE(parse({ "--help", "--unknown" }).show_help);
 }
 
