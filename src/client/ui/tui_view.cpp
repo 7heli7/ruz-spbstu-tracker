@@ -14,6 +14,52 @@ namespace client {
     controller_->set_on_state_changed([this]() {
       screen_.PostEvent(Event::Custom);
     });
+
+    sync_menus();
+  }
+
+  void TuiView::sync_menus() {
+    auto state = controller_->get_state();
+    
+    fav_items_ = state.favorites;
+    fav_labels_.clear();
+    for (const auto& fav : fav_items_) {
+      fav_labels_.push_back(fav.object.name + " (" + (fav.type == "teacher" ? "Преп" : "Гр") + ")");
+    }
+    if (fav_labels_.empty()) {
+      fav_labels_.push_back("(Избранное пусто)");
+    }
+    if (selected_fav_ >= static_cast<int>(fav_labels_.size())) {
+      selected_fav_ = 0;
+    }
+
+    group_data_.clear();
+    group_labels_.clear();
+    for (const auto& fac : state.faculties) {
+      for (const auto& grp : fac.groups) {
+        group_data_.push_back({grp.id, grp.name});
+        group_labels_.push_back(grp.name + " [" + fac.faculty.abbr + ", курс " + std::to_string(grp.level) + "]");
+      }
+    }
+    if (group_labels_.empty()) {
+      group_labels_.push_back("(Загрузка каталога групп...)");
+    }
+    if (selected_group_ >= static_cast<int>(group_labels_.size())) {
+      selected_group_ = 0;
+    }
+
+    teacher_data_.clear();
+    teacher_labels_.clear();
+    for (const auto& tch : state.teachers) {
+      teacher_data_.push_back({tch.id, tch.full_name});
+      teacher_labels_.push_back(tch.full_name + (tch.chair.empty() ? "" : (" — " + tch.chair)));
+    }
+    if (teacher_labels_.empty()) {
+      teacher_labels_.push_back("(Загрузка каталога преп...)");
+    }
+    if (selected_teacher_ >= static_cast<int>(teacher_labels_.size())) {
+      selected_teacher_ = 0;
+    }
   }
 
   Element TuiView::render_lesson(const common::LessonItem& lesson, bool is_important) {
@@ -136,13 +182,18 @@ namespace client {
   }
 
   Component TuiView::create_schedule_tab() {
-    auto btn_remove_fav = Button(" [X] Удалить из избранного ", [this]() {
-      auto state = controller_->get_state();
-      for (const auto& fav : state.favorites) {
-        if (fav.type == state.active_target_type && fav.object.id == state.active_target_id) {
-          controller_->remove_favorite(fav.id);
-          break;
-        }
+    MenuOption fav_option;
+    fav_option.on_enter = [this]() {
+      if (selected_fav_ >= 0 && selected_fav_ < static_cast<int>(fav_items_.size())) {
+        const auto& item = fav_items_[selected_fav_];
+        controller_->select_target(item.type, item.object.id, item.object.name);
+      }
+    };
+    auto fav_menu = Menu(&fav_labels_, &selected_fav_, fav_option);
+
+    auto btn_remove_fav = Button(" [X] Удалить выбранное ", [this]() {
+      if (selected_fav_ >= 0 && selected_fav_ < static_cast<int>(fav_items_.size())) {
+        controller_->remove_favorite(fav_items_[selected_fav_].id);
       }
     });
 
@@ -158,33 +209,22 @@ namespace client {
       }
     });
 
-    auto controls = Container::Horizontal({btn_remove_fav, btn_toggle_important});
+    auto left_controls = Container::Vertical({
+        fav_menu,
+        Container::Horizontal({btn_remove_fav, btn_toggle_important}),
+    });
 
-    return Renderer(controls, [this, controls]() {
+    return Renderer(left_controls, [this, left_controls, fav_menu, btn_remove_fav, btn_toggle_important]() {
+      sync_menus();
       auto state = controller_->get_state();
 
-      // Левая колонка: Избранное
-      Elements fav_elements;
-      fav_elements.push_back(text(" ИЗБРАННОЕ ") | bold | color(Color::YellowLight));
-      fav_elements.push_back(separator());
-
-      if (state.favorites.empty()) {
-        fav_elements.push_back(text("Список пуст") | dim);
-        fav_elements.push_back(text("Добавьте группу") | dim);
-        fav_elements.push_back(text("во вкладке Каталог") | dim);
-      } else {
-        for (const auto& fav : state.favorites) {
-          bool is_active = (fav.type == state.active_target_type && fav.object.id == state.active_target_id);
-
-          auto line = text((is_active ? "> " : "  ") + fav.object.name);
-          if (is_active) {
-            line = line | color(Color::Green) | bold;
-          }
-          fav_elements.push_back(line);
-        }
-      }
-
-      auto left_panel = vbox(std::move(fav_elements)) | size(WIDTH, GREATER_THAN, 24) | border;
+      auto left_panel = vbox({
+          text(" ИЗБРАННОЕ (Enter - открыть) ") | bold | color(Color::YellowLight),
+          separator(),
+          fav_menu->Render() | vscroll_indicator | frame | flex,
+          separator(),
+          hbox({btn_remove_fav->Render(), btn_toggle_important->Render()}) | center,
+      }) | size(WIDTH, GREATER_THAN, 32) | border;
 
       Elements days_elements;
       if (!state.current_schedule.has_value() || state.current_schedule->days.empty()) {
@@ -199,11 +239,7 @@ namespace client {
         }
       }
 
-      auto right_panel = vbox({
-          vbox(std::move(days_elements)) | flex | yframe,
-          separator(),
-          controls->Render() | center,
-      }) | flex;
+      auto right_panel = vbox(std::move(days_elements)) | flex | yframe;
 
       return hbox({
           left_panel,
@@ -216,35 +252,32 @@ namespace client {
     static const std::vector<std::string> catalog_tabs = {" Учебные группы ", " Преподаватели "};
     auto tab_toggle = Toggle(&catalog_tabs, &catalog_type_);
 
+    auto group_menu = Menu(&group_labels_, &selected_group_);
+    auto teacher_menu = Menu(&teacher_labels_, &selected_teacher_);
+
+    auto list_switcher = Container::Tab({group_menu, teacher_menu}, &catalog_type_);
+
     auto btn_add_fav = Button(" ⭐ Добавить в избранное ", [this]() {
-      auto state = controller_->get_state();
       if (catalog_type_ == 0) {
-        if (selected_faculty_ >= 0 && selected_faculty_ < static_cast<int>(state.faculties.size())) {
-          const auto& grps = state.faculties[selected_faculty_].groups;
-          if (selected_group_ >= 0 && selected_group_ < static_cast<int>(grps.size())) {
-            controller_->add_favorite("group", grps[selected_group_].id);
-          }
+        if (selected_group_ >= 0 && selected_group_ < static_cast<int>(group_data_.size())) {
+          controller_->add_favorite("group", group_data_[selected_group_].first);
         }
       } else {
-        if (selected_teacher_ >= 0 && selected_teacher_ < static_cast<int>(state.teachers.size())) {
-          controller_->add_favorite("teacher", state.teachers[selected_teacher_].id);
+        if (selected_teacher_ >= 0 && selected_teacher_ < static_cast<int>(teacher_data_.size())) {
+          controller_->add_favorite("teacher", teacher_data_[selected_teacher_].first);
         }
       }
     });
 
     auto btn_view_sched = Button(" 📅 Открыть расписание ", [this]() {
-      auto state = controller_->get_state();
       if (catalog_type_ == 0) {
-        if (selected_faculty_ >= 0 && selected_faculty_ < static_cast<int>(state.faculties.size())) {
-          const auto& grps = state.faculties[selected_faculty_].groups;
-          if (selected_group_ >= 0 && selected_group_ < static_cast<int>(grps.size())) {
-            controller_->select_target("group", grps[selected_group_].id, grps[selected_group_].name);
-            active_tab_ = 0; // Переход на вкладку расписания
-          }
+        if (selected_group_ >= 0 && selected_group_ < static_cast<int>(group_data_.size())) {
+          controller_->select_target("group", group_data_[selected_group_].first, group_data_[selected_group_].second);
+          active_tab_ = 0;
         }
       } else {
-        if (selected_teacher_ >= 0 && selected_teacher_ < static_cast<int>(state.teachers.size())) {
-          controller_->select_target("teacher", state.teachers[selected_teacher_].id, state.teachers[selected_teacher_].full_name);
+        if (selected_teacher_ >= 0 && selected_teacher_ < static_cast<int>(teacher_data_.size())) {
+          controller_->select_target("teacher", teacher_data_[selected_teacher_].first, teacher_data_[selected_teacher_].second);
           active_tab_ = 0;
         }
       }
@@ -254,63 +287,17 @@ namespace client {
 
     auto catalog_container = Container::Vertical({
         tab_toggle,
+        list_switcher,
         action_buttons,
     });
 
-    return Renderer(catalog_container, [this, tab_toggle, action_buttons]() {
-      auto state = controller_->get_state();
-
-      Elements list_elements;
-
-      if (catalog_type_ == 0) {
-        list_elements.push_back(text("Список институтов и групп:") | bold | color(Color::Cyan));
-        list_elements.push_back(separator());
-
-        for (size_t f_idx = 0; f_idx < state.faculties.size(); ++f_idx) {
-          const auto& fac = state.faculties[f_idx];
-          list_elements.push_back(text("[" + fac.faculty.abbr + "] " + fac.faculty.name) | bold | color(Color::YellowLight));
-
-          for (size_t g_idx = 0; g_idx < fac.groups.size(); ++g_idx) {
-            const auto& grp = fac.groups[g_idx];
-            bool selected = (static_cast<int>(f_idx) == selected_faculty_ && static_cast<int>(g_idx) == selected_group_);
-
-            auto row = hbox({
-                text(selected ? "  ▶ " : "    "),
-                text(grp.name) | (selected ? bold : dim),
-                text(" (Курс " + std::to_string(grp.level) + ", " + grp.type + ")") | dim,
-            });
-
-            if (selected) {
-              row = row | color(Color::Green);
-            }
-            list_elements.push_back(row);
-          }
-        }
-      } else {
-        list_elements.push_back(text("Список преподавателей:") | bold | color(Color::Cyan));
-        list_elements.push_back(separator());
-
-        for (size_t t_idx = 0; t_idx < state.teachers.size(); ++t_idx) {
-          const auto& tch = state.teachers[t_idx];
-          bool selected = (static_cast<int>(t_idx) == selected_teacher_);
-
-          auto row = hbox({
-              text(selected ? "  ▶ " : "    "),
-              text(tch.full_name) | (selected ? bold : dim),
-              text(tch.chair.empty() ? "" : (" — " + tch.chair)) | dim,
-          });
-
-          if (selected) {
-            row = row | color(Color::Green);
-          }
-          list_elements.push_back(row);
-        }
-      }
+    return Renderer(catalog_container, [this, catalog_container, tab_toggle, list_switcher, action_buttons]() {
+      sync_menus();
 
       return vbox({
           tab_toggle->Render() | center,
           separator(),
-          vbox(std::move(list_elements)) | flex | yframe | border,
+          list_switcher->Render() | vscroll_indicator | frame | flex | border,
           separator(),
           action_buttons->Render() | center,
       }) | flex;
