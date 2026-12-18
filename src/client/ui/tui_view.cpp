@@ -14,6 +14,142 @@ namespace client {
     controller_->set_on_state_changed([this]() {
       screen_.PostEvent(Event::Custom);
     });
+
+    sync_menus();
+  }
+
+  void TuiView::sync_menus() {
+    auto state = controller_->get_state();
+
+    // 1. Избранное
+    fav_items_ = state.favorites;
+    std::sort(fav_items_.begin(), fav_items_.end(), [](const auto& a, const auto& b) {
+      return a.object.name < b.object.name;
+    });
+    fav_labels_.clear();
+    for (const auto& fav : fav_items_) {
+      fav_labels_.push_back(fav.object.name + " (" + (fav.type == "teacher" ? "Преподаватель" : "Группа") + ")");
+    }
+    if (fav_labels_.empty()) {
+      fav_labels_.push_back("(Избранное пусто. Добавьте группу в [2] или преподавателя в [3])");
+    }
+    if (selected_fav_ >= static_cast<int>(fav_labels_.size())) {
+      selected_fav_ = 0;
+    }
+
+    // 2. Группы
+    group_data_.clear();
+    for (const auto& fac : state.faculties) {
+      for (const auto& grp : fac.groups) {
+        group_data_.push_back({grp.id, grp.name});
+      }
+    }
+    std::sort(group_data_.begin(), group_data_.end(), [](const auto& a, const auto& b) {
+      return a.second < b.second;
+    });
+    group_labels_.clear();
+    for (const auto& item : group_data_) {
+      group_labels_.push_back(item.second);
+    }
+    if (group_labels_.empty()) {
+      group_labels_.push_back("(Загрузка каталога групп...)");
+    }
+    if (selected_group_ >= static_cast<int>(group_labels_.size())) {
+      selected_group_ = 0;
+    }
+
+    // 3. Преподаватели
+    teacher_data_.clear();
+    for (const auto& tch : state.teachers) {
+      teacher_data_.push_back({tch.id, tch.full_name});
+    }
+    std::sort(teacher_data_.begin(), teacher_data_.end(), [](const auto& a, const auto& b) {
+      return a.second < b.second;
+    });
+    teacher_labels_.clear();
+    for (const auto& item : teacher_data_) {
+      teacher_labels_.push_back(item.second);
+    }
+    if (teacher_labels_.empty()) {
+      teacher_labels_.push_back("(Загрузка каталога преподавателей...)");
+    }
+    if (selected_teacher_ >= static_cast<int>(teacher_labels_.size())) {
+      selected_teacher_ = 0;
+    }
+  }
+
+  void TuiView::open_selected_schedule() {
+    if (active_tab_ == 0) { // Избранное
+      if (selected_fav_ >= 0 && selected_fav_ < static_cast<int>(fav_items_.size())) {
+        const auto& item = fav_items_[selected_fav_];
+        controller_->select_target(item.type, item.object.id, item.object.name);
+        last_list_tab_ = 0;
+        active_tab_ = 3;
+      }
+    } else if (active_tab_ == 1) { // Группы
+      if (selected_group_ >= 0 && selected_group_ < static_cast<int>(group_data_.size())) {
+        controller_->select_target("group", group_data_[selected_group_].first, group_data_[selected_group_].second);
+        last_list_tab_ = 1;
+        active_tab_ = 3;
+      }
+    } else if (active_tab_ == 2) { // Преподаватели
+      if (selected_teacher_ >= 0 && selected_teacher_ < static_cast<int>(teacher_data_.size())) {
+        controller_->select_target("teacher", teacher_data_[selected_teacher_].first, teacher_data_[selected_teacher_].second);
+        last_list_tab_ = 2;
+        active_tab_ = 3;
+      }
+    }
+  }
+
+  Element TuiView::render_header() {
+    auto state = controller_->get_state();
+
+    auto make_tab = [&](int idx, const std::string& name) {
+      if (active_tab_ == idx) {
+        return text(name) | bold | color(Color::Green);
+      }
+      return text(name) | color(Color::GrayLight);
+    };
+
+    return vbox({
+        hbox({
+            text(" Пользователь: ") | dim,
+            text(state.username) | bold,
+            text(" | Статус: ") | dim,
+            text(state.is_loading ? "Загрузка..." : state.status_message) |
+                color(state.is_loading ? Color::Yellow : Color::Cyan),
+            filler(),
+            make_tab(0, "[1] Избранное"),
+            text("  "),
+            make_tab(1, "[2] Группы"),
+            text("  "),
+            make_tab(2, "[3] Преподаватели"),
+            text("  "),
+            text("[R] Обновить") | color(Color::GrayLight),
+            text("  "),
+            text("[Q] Выйти") | color(Color::GrayLight),
+            text(" "),
+        }),
+        separator(),
+    });
+  }
+
+  Element TuiView::render_footer() {
+    Elements hints;
+    hints.push_back(text("Подсказки: ") | bold | color(Color::White));
+
+    if (active_tab_ == 0) {
+      hints.push_back(text("[d] Удалить из избранного    [s] Расписание    [Enter] Выбрать") | color(Color::YellowLight));
+    } else if (active_tab_ == 1 || active_tab_ == 2) {
+      hints.push_back(text("[a] Добавить в избранное    [s] Расписание    [Enter] Выбрать") | color(Color::YellowLight));
+    } else if (active_tab_ == 3) {
+      hints.push_back(text("[p] Прошлая неделя    [c] Текущая    [n] Следующая    [*] Важное    [Esc] Назад к списку") | color(Color::YellowLight));
+    }
+
+    return vbox({
+        separator(),
+        hbox(std::move(hints)),
+    });
   }
 
   Element TuiView::render_lesson(const common::LessonItem& lesson, bool is_important) {
@@ -88,15 +224,55 @@ namespace client {
     }) | border | flex;
   }
 
-  Component TuiView::create_header_component() {
-    auto btn_prev = Button(" < Пред. неделя ", [this]() { controller_->prev_week(); });
-    auto btn_curr = Button(" Текущая ", [this]() { controller_->reset_to_current_week(); });
-    auto btn_next = Button(" След. неделя > ", [this]() { controller_->next_week(); });
-    auto btn_sync = Button(" ↻ Обновить ", [this]() { controller_->reload_current_schedule(); });
+  Component TuiView::create_favorites_tab() {
+    MenuOption opt;
+    opt.on_enter = [this]() { open_selected_schedule(); };
+    auto menu = Menu(&fav_labels_, &selected_fav_, opt);
 
-    auto nav_buttons = Container::Horizontal({btn_prev, btn_curr, btn_next, btn_sync});
+    return Renderer(menu, [this, menu]() {
+      sync_menus();
+      return vbox({
+          text(" ИЗБРАННОЕ ") | bold | color(Color::YellowLight),
+          separator(),
+          menu->Render() | vscroll_indicator | frame | flex,
+      }) | border | flex;
+    });
+  }
 
-    return Renderer(nav_buttons, [this, nav_buttons]() {
+  Component TuiView::create_groups_tab() {
+    MenuOption opt;
+    opt.on_enter = [this]() { open_selected_schedule(); };
+    auto menu = Menu(&group_labels_, &selected_group_, opt);
+
+    return Renderer(menu, [this, menu]() {
+      sync_menus();
+      return vbox({
+          text(" КАТАЛОГ ГРУПП (по алфавиту) ") | bold | color(Color::Cyan),
+          separator(),
+          menu->Render() | vscroll_indicator | frame | flex,
+      }) | border | flex;
+    });
+  }
+
+  Component TuiView::create_teachers_tab() {
+    MenuOption opt;
+    opt.on_enter = [this]() { open_selected_schedule(); };
+    auto menu = Menu(&teacher_labels_, &selected_teacher_, opt);
+
+    return Renderer(menu, [this, menu]() {
+      sync_menus();
+      return vbox({
+          text(" КАТАЛОГ ПРЕПОДАВАТЕЛЕЙ (по алфавиту) ") | bold | color(Color::Cyan),
+          separator(),
+          menu->Render() | vscroll_indicator | frame | flex,
+      }) | border | flex;
+    });
+  }
+
+  Component TuiView::create_schedule_view() {
+    auto dummy = Container::Vertical({});
+
+    return Renderer(dummy, [this]() {
       auto state = controller_->get_state();
 
       std::string week_title = "Неделя: (текущая)";
@@ -111,87 +287,12 @@ namespace client {
                                      : (state.active_target_name + " (" +
                                         (state.active_target_type == "teacher" ? "Преподаватель" : "Группа") + ")");
 
-      return vbox({
-          hbox({
-              text(" RUZ SPbSTU Tracker ") | bold | color(Color::Cyan),
-              text(" | Пользователь: ") | dim,
-              text(state.username) | bold,
-              text(" | Статус: ") | dim,
-              text(state.is_loading ? "Загрузка..." : state.status_message) |
-                  color(state.is_loading ? Color::Yellow : Color::Green),
-              filler(),
-              text("[1] Расписание  [2] Каталог  [ [ / ] ] Недели  [R] Обновить  [Q] Выход ") | dim,
-          }),
-          separator(),
-          hbox({
-              vbox({
-                  text(target_title) | bold | color(Color::Green),
-                  text(week_title) | dim,
-              }),
-              filler(),
-              nav_buttons->Render(),
-          }),
-      });
-    });
-  }
-
-  Component TuiView::create_schedule_tab() {
-    auto btn_remove_fav = Button(" [X] Удалить из избранного ", [this]() {
-      auto state = controller_->get_state();
-      for (const auto& fav : state.favorites) {
-        if (fav.type == state.active_target_type && fav.object.id == state.active_target_id) {
-          controller_->remove_favorite(fav.id);
-          break;
-        }
-      }
-    });
-
-    auto btn_toggle_important = Button(" [*] Отметить/снять важность первого занятия ", [this]() {
-      auto state = controller_->get_state();
-      if (state.current_schedule.has_value() && !state.current_schedule->days.empty()) {
-        for (const auto& day : state.current_schedule->days) {
-          if (!day.lessons.empty()) {
-            controller_->toggle_important_lesson(day.lessons.front());
-            break;
-          }
-        }
-      }
-    });
-
-    auto controls = Container::Horizontal({btn_remove_fav, btn_toggle_important});
-
-    return Renderer(controls, [this, controls]() {
-      auto state = controller_->get_state();
-
-      // Левая колонка: Избранное
-      Elements fav_elements;
-      fav_elements.push_back(text(" ИЗБРАННОЕ ") | bold | color(Color::YellowLight));
-      fav_elements.push_back(separator());
-
-      if (state.favorites.empty()) {
-        fav_elements.push_back(text("Список пуст") | dim);
-        fav_elements.push_back(text("Добавьте группу") | dim);
-        fav_elements.push_back(text("во вкладке Каталог") | dim);
-      } else {
-        for (const auto& fav : state.favorites) {
-          bool is_active = (fav.type == state.active_target_type && fav.object.id == state.active_target_id);
-
-          auto line = text((is_active ? "> " : "  ") + fav.object.name);
-          if (is_active) {
-            line = line | color(Color::Green) | bold;
-          }
-          fav_elements.push_back(line);
-        }
-      }
-
-      auto left_panel = vbox(std::move(fav_elements)) | size(WIDTH, GREATER_THAN, 24) | border;
-
       Elements days_elements;
       if (!state.current_schedule.has_value() || state.current_schedule->days.empty()) {
         if (state.is_loading) {
           days_elements.push_back(text("Загрузка расписания...") | dim | center);
         } else {
-          days_elements.push_back(text("Нет данных расписания. Выберите группу в каталоге.") | dim | center);
+          days_elements.push_back(text("Нет данных расписания.") | dim | center);
         }
       } else {
         for (const auto& day : state.current_schedule->days) {
@@ -199,148 +300,43 @@ namespace client {
         }
       }
 
-      auto right_panel = vbox({
-          vbox(std::move(days_elements)) | flex | yframe,
-          separator(),
-          controls->Render() | center,
-      }) | flex;
-
-      return hbox({
-          left_panel,
-          right_panel | flex,
-      });
-    });
-  }
-
-  Component TuiView::create_catalog_tab() {
-    static const std::vector<std::string> catalog_tabs = {" Учебные группы ", " Преподаватели "};
-    auto tab_toggle = Toggle(&catalog_tabs, &catalog_type_);
-
-    auto btn_add_fav = Button(" ⭐ Добавить в избранное ", [this]() {
-      auto state = controller_->get_state();
-      if (catalog_type_ == 0) {
-        if (selected_faculty_ >= 0 && selected_faculty_ < static_cast<int>(state.faculties.size())) {
-          const auto& grps = state.faculties[selected_faculty_].groups;
-          if (selected_group_ >= 0 && selected_group_ < static_cast<int>(grps.size())) {
-            controller_->add_favorite("group", grps[selected_group_].id);
-          }
-        }
-      } else {
-        if (selected_teacher_ >= 0 && selected_teacher_ < static_cast<int>(state.teachers.size())) {
-          controller_->add_favorite("teacher", state.teachers[selected_teacher_].id);
-        }
-      }
-    });
-
-    auto btn_view_sched = Button(" 📅 Открыть расписание ", [this]() {
-      auto state = controller_->get_state();
-      if (catalog_type_ == 0) {
-        if (selected_faculty_ >= 0 && selected_faculty_ < static_cast<int>(state.faculties.size())) {
-          const auto& grps = state.faculties[selected_faculty_].groups;
-          if (selected_group_ >= 0 && selected_group_ < static_cast<int>(grps.size())) {
-            controller_->select_target("group", grps[selected_group_].id, grps[selected_group_].name);
-            active_tab_ = 0; // Переход на вкладку расписания
-          }
-        }
-      } else {
-        if (selected_teacher_ >= 0 && selected_teacher_ < static_cast<int>(state.teachers.size())) {
-          controller_->select_target("teacher", state.teachers[selected_teacher_].id, state.teachers[selected_teacher_].full_name);
-          active_tab_ = 0;
-        }
-      }
-    });
-
-    auto action_buttons = Container::Horizontal({btn_add_fav, btn_view_sched});
-
-    auto catalog_container = Container::Vertical({
-        tab_toggle,
-        action_buttons,
-    });
-
-    return Renderer(catalog_container, [this, tab_toggle, action_buttons]() {
-      auto state = controller_->get_state();
-
-      Elements list_elements;
-
-      if (catalog_type_ == 0) {
-        list_elements.push_back(text("Список институтов и групп:") | bold | color(Color::Cyan));
-        list_elements.push_back(separator());
-
-        for (size_t f_idx = 0; f_idx < state.faculties.size(); ++f_idx) {
-          const auto& fac = state.faculties[f_idx];
-          list_elements.push_back(text("[" + fac.faculty.abbr + "] " + fac.faculty.name) | bold | color(Color::YellowLight));
-
-          for (size_t g_idx = 0; g_idx < fac.groups.size(); ++g_idx) {
-            const auto& grp = fac.groups[g_idx];
-            bool selected = (static_cast<int>(f_idx) == selected_faculty_ && static_cast<int>(g_idx) == selected_group_);
-
-            auto row = hbox({
-                text(selected ? "  ▶ " : "    "),
-                text(grp.name) | (selected ? bold : dim),
-                text(" (Курс " + std::to_string(grp.level) + ", " + grp.type + ")") | dim,
-            });
-
-            if (selected) {
-              row = row | color(Color::Green);
-            }
-            list_elements.push_back(row);
-          }
-        }
-      } else {
-        list_elements.push_back(text("Список преподавателей:") | bold | color(Color::Cyan));
-        list_elements.push_back(separator());
-
-        for (size_t t_idx = 0; t_idx < state.teachers.size(); ++t_idx) {
-          const auto& tch = state.teachers[t_idx];
-          bool selected = (static_cast<int>(t_idx) == selected_teacher_);
-
-          auto row = hbox({
-              text(selected ? "  ▶ " : "    "),
-              text(tch.full_name) | (selected ? bold : dim),
-              text(tch.chair.empty() ? "" : (" — " + tch.chair)) | dim,
-          });
-
-          if (selected) {
-            row = row | color(Color::Green);
-          }
-          list_elements.push_back(row);
-        }
-      }
-
       return vbox({
-          tab_toggle->Render() | center,
+          hbox({
+              text(" " + target_title + " ") | bold | color(Color::Green),
+              separator(),
+              text(" " + week_title + " ") | bold | color(Color::YellowLight),
+          }),
           separator(),
-          vbox(std::move(list_elements)) | flex | yframe | border,
-          separator(),
-          action_buttons->Render() | center,
-      }) | flex;
+          vbox(std::move(days_elements)) | flex | yframe,
+      }) | border | flex;
     });
   }
 
   void TuiView::run() {
-    auto header = create_header_component();
-    auto schedule_tab = create_schedule_tab();
-    auto catalog_tab = create_catalog_tab();
+    auto tab_favs = create_favorites_tab();
+    auto tab_grps = create_groups_tab();
+    auto tab_tchs = create_teachers_tab();
+    auto tab_sched = create_schedule_view();
 
-    auto tab_content = Container::Tab({schedule_tab, catalog_tab}, &active_tab_);
+    auto tab_content = Container::Tab({tab_favs, tab_grps, tab_tchs, tab_sched}, &active_tab_);
 
-    auto main_container = Container::Vertical({
-        header,
-        tab_content,
-    });
-
-    auto main_renderer = Renderer(main_container, [header, tab_content]() {
+    auto main_renderer = Renderer(tab_content, [this, tab_content]() {
       return vbox({
-          header->Render(),
+          render_header(),
           tab_content->Render() | flex,
+          render_footer(),
       });
     });
 
     auto global_handler = CatchEvent(main_renderer, [this](Event event) {
-      if (event == Event::Character('q') || event == Event::Character('Q') || event == Event::Escape) {
+      // Выход: q / Q / Esc (если не в расписании)
+      if (event == Event::Character('q') || event == Event::Character('Q') ||
+          event == Event::Character("й") || event == Event::Character("Й")) {
         screen_.ExitLoopClosure()();
         return true;
       }
+
+      // Переключение вкладок: 1, 2, 3
       if (event == Event::Character('1')) {
         active_tab_ = 0;
         return true;
@@ -349,18 +345,97 @@ namespace client {
         active_tab_ = 1;
         return true;
       }
-      if (event == Event::Character('[') || event == Event::Character('{')) {
-        controller_->prev_week();
+      if (event == Event::Character('3')) {
+        active_tab_ = 2;
         return true;
       }
-      if (event == Event::Character(']') || event == Event::Character('}')) {
-        controller_->next_week();
+
+      // Обновить: r / R / к / К
+      if (event == Event::Character('r') || event == Event::Character('R') ||
+          event == Event::Character("к") || event == Event::Character("К")) {
+        controller_->refresh_data();
+        if (active_tab_ == 3) {
+          controller_->reload_current_schedule();
+        }
         return true;
       }
-      if (event == Event::Character('r') || event == Event::Character('R')) {
-        controller_->reload_current_schedule();
-        return true;
+
+      // Режим [3] Экран расписания
+      if (active_tab_ == 3) {
+        if (event == Event::Escape || event == Event::Character('b') || event == Event::Character('B') ||
+            event == Event::Character("и") || event == Event::Character("И")) {
+          active_tab_ = last_list_tab_; // Возврат назад к списку
+          return true;
+        }
+        // [p] Прошлая неделя (p / P / з / З)
+        if (event == Event::Character('p') || event == Event::Character('P') ||
+            event == Event::Character("з") || event == Event::Character("З")) {
+          controller_->prev_week();
+          return true;
+        }
+        // [c] Текущая неделя (c / C / с / С)
+        if (event == Event::Character('c') || event == Event::Character('C') ||
+            event == Event::Character("с") || event == Event::Character("С")) {
+          controller_->reset_to_current_week();
+          return true;
+        }
+        // [n] Следующая неделя (n / N / т / Т)
+        if (event == Event::Character('n') || event == Event::Character('N') ||
+            event == Event::Character("т") || event == Event::Character("Т")) {
+          controller_->next_week();
+          return true;
+        }
+        // [*] или [Пробел] — отметить/снять важность первого занятия дня
+        if (event == Event::Character(' ') || event == Event::Character('*')) {
+          auto state = controller_->get_state();
+          if (state.current_schedule.has_value()) {
+            for (const auto& day : state.current_schedule->days) {
+              if (!day.lessons.empty()) {
+                controller_->toggle_important_lesson(day.lessons.front());
+                break;
+              }
+            }
+          }
+          return true;
+        }
       }
+
+      // Режимы списков [0] Избранное, [1] Группы, [2] Преподаватели
+      if (active_tab_ >= 0 && active_tab_ <= 2) {
+        // [s] Открыть расписание (s / S / ы / Ы)
+        if (event == Event::Character('s') || event == Event::Character('S') ||
+            event == Event::Character("ы") || event == Event::Character("Ы")) {
+          open_selected_schedule();
+          return true;
+        }
+
+        // [d] Удалить из избранного во вкладке [1] (d / D / в / В)
+        if (active_tab_ == 0 && (event == Event::Character('d') || event == Event::Character('D') ||
+                                 event == Event::Character("в") || event == Event::Character("В"))) {
+          if (selected_fav_ >= 0 && selected_fav_ < static_cast<int>(fav_items_.size())) {
+            controller_->remove_favorite(fav_items_[selected_fav_].id);
+          }
+          return true;
+        }
+
+        // [a] Добавить в избранное во вкладках [2] и [3] (a / A / ф / Ф)
+        if ((active_tab_ == 1 || active_tab_ == 2) &&
+            (event == Event::Character('a') || event == Event::Character('A') ||
+             event == Event::Character("ф") || event == Event::Character("Ф"))) {
+          if (active_tab_ == 1 && selected_group_ >= 0 && selected_group_ < static_cast<int>(group_data_.size())) {
+            controller_->add_favorite("group", group_data_[selected_group_].first);
+          } else if (active_tab_ == 2 && selected_teacher_ >= 0 && selected_teacher_ < static_cast<int>(teacher_data_.size())) {
+            controller_->add_favorite("teacher", teacher_data_[selected_teacher_].first);
+          }
+          return true;
+        }
+
+        if (event == Event::Escape) {
+          screen_.ExitLoopClosure()();
+          return true;
+        }
+      }
+
       return false;
     });
 
