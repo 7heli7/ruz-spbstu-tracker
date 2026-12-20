@@ -88,6 +88,14 @@ namespace client_test {
       return answer("get_teachers", teachers_result_);
     }
 
+    Result<std::vector<common::ChangeItem>> get_changes() override {
+      return answer("get_changes", changes_result_);
+    }
+
+    Result<bool> mark_change_read(int64_t id) override {
+      return answer("mark_change_read:" + std::to_string(id), mark_change_read_result_);
+    }
+
     void set_token_result(TokenResult result) {
       std::lock_guard<std::mutex> lock(mutex_);
       token_result_ = std::move(result);
@@ -126,6 +134,16 @@ namespace client_test {
     void set_teachers_result(Result<common::TeachersResponse> result) {
       std::lock_guard<std::mutex> lock(mutex_);
       teachers_result_ = std::move(result);
+    }
+
+    void set_changes_result(Result<std::vector<common::ChangeItem>> result) {
+      std::lock_guard<std::mutex> lock(mutex_);
+      changes_result_ = std::move(result);
+    }
+
+    void set_mark_change_read_result(Result<bool> result) {
+      std::lock_guard<std::mutex> lock(mutex_);
+      mark_change_read_result_ = std::move(result);
     }
 
     [[nodiscard]] std::vector<std::string> calls() const {
@@ -182,6 +200,9 @@ namespace client_test {
     Result<std::vector<common::FacultyGroupEntry>> groups_result_ =
         ok(std::vector<common::FacultyGroupEntry>{});
     Result<common::TeachersResponse> teachers_result_ = ok(common::TeachersResponse{});
+    Result<std::vector<common::ChangeItem>> changes_result_ =
+        ok(std::vector<common::ChangeItem>{});
+    Result<bool> mark_change_read_result_ = ok(true, 204);
   };
 
 }
